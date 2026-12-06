@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A7 Flash Card Maker</title>
+<meta name="description" content="Turn flash card PDFs (front on odd pages, back on even pages) into double-sided cards on A4, A3, A5, A6, Letter or Legal paper. Download a print-ready PDF or print directly.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style id="page-style">@page { size: 210mm 297mm; margin: 0; }</style>
+<style>
+  /* Layout: settings column on the left, live sheet preview on the right; stacks on phones. */
+  :root {
+    --bg: #f4f3f1; --surface: #ffffff; --ink: #1f2329; --muted: #626a75;
+    --line: #dcdad6; --accent: #d1342c; --accent-ink: #ffffff; --soft: #fbeceb;
+    --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#17191c; --surface:#212428; --ink:#eceae6; --muted:#a2a8b1; --line:#383c42; --accent:#f0625a; --accent-ink:#1a0d0c; --soft:#3a2524; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 var(--font); color:var(--ink); background:var(--bg); }
+  header.top { padding: 28px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px)); max-width: 1280px; margin: 0 auto; }
+  header.top h1 { margin:0; font-size: clamp(22px, 3vw, 30px); letter-spacing:-0.01em; text-wrap: balance; }
+  header.top h1 span { color: var(--accent); }
+  header.top p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
+  .app { display:grid; grid-template-columns: minmax(0, 390px) minmax(0, 1fr); gap: 24px; max-width:1280px; margin: 0 auto;
+         padding: 16px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); align-items:start; }
+  @media (max-width: 860px) { .app { grid-template-columns: minmax(0,1fr); } }
+  .panel { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:20px; display:flex; flex-direction:column; gap:22px; position:sticky; top:16px; max-height: calc(100vh - 32px); overflow:auto; }
+  @media (max-width: 860px) { .panel { position:static; max-height:none; } }
+  .step { display:flex; flex-direction:column; gap:12px; }
+  .step h2 { margin:0; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); display:flex; gap:8px; align-items:center; }
+  .step h2 b { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:var(--accent); color:var(--accent-ink); font-size:12px; letter-spacing:0; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:18px 14px; text-align:center; cursor:pointer; background:transparent; color:inherit; font:inherit; width:100%; }
+  .drop:hover, .drop:focus-visible, .drop.over { border-color:var(--accent); background:var(--soft); outline:none; }
+  .drop strong { color:var(--accent); display:block; font-size:16px; }
+  .drop small { color:var(--muted); }
+  .fields { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+  .fields .wide { grid-column: 1 / -1; }
+  .fields[hidden] { display:none !important; }
+  .sub-h { grid-column: 1 / -1; font-size:12px; font-weight:700; color:var(--muted); margin-top:4px; border-top:1px solid var(--line); padding-top:10px; }
+  label.f { display:flex; flex-direction:column; gap:4px; font-weight:600; font-size:13px; min-width:0; }
+  label.f .h { font-weight:400; color:var(--muted); font-size:12px; }
+  label.c { display:flex; gap:8px; align-items:center; font-size:13px; }
+  select, input[type=number] { font:inherit; font-size:14px; padding:7px 9px; border:1px solid var(--line); border-radius:7px; width:100%; background:var(--surface); color:var(--ink); }
+  select:focus-visible, input:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .checks { display:flex; flex-direction:column; gap:6px; }
+  .fit { font-size:13px; padding:9px 11px; border-radius:8px; background:var(--soft); font-variant-numeric: tabular-nums; }
+  .fit.bad { color:var(--accent); font-weight:600; }
+  .btns { display:flex; gap:10px; flex-wrap:wrap; }
+  button.btn { font:inherit; font-weight:600; padding:10px 18px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:var(--accent-ink); cursor:pointer; }
+  button.btn.sec { background:transparent; color:var(--ink); border-color:var(--line); }
+  button.btn:disabled { opacity:.4; cursor:default; }
+  .status { font-size:13px; color:var(--muted); font-variant-numeric: tabular-nums; }
+  .warn { color:var(--accent); font-size:12px; }
+  .bar { height:5px; background:var(--line); border-radius:3px; overflow:hidden; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .files { font-size:12px; color:var(--muted); max-height:110px; overflow:auto; }
+  details summary { cursor:pointer; font-weight:600; font-size:14px; }
+  details ol { padding-left:20px; margin:8px 0 0; font-size:13px; }
+  details li { margin:4px 0; }
+  .preview { min-width:0; }
+  .preview .empty { border:1px dashed var(--line); border-radius:12px; padding:40px 24px; text-align:center; color:var(--muted); }
+  .preview .empty .demo { display:flex; gap:10px; justify-content:center; margin-bottom:14px; }
+  .preview .empty .demo div { width:105px; height:74px; border:1px solid var(--line); border-radius:6px; display:grid; place-items:center; background:var(--surface); font-size:26px; color:var(--accent); }
+  .preview .empty .demo div + div { color:var(--ink); font-size:16px; }
+  .sheets-scroll { overflow-x:auto; }
+  .sheet-label { margin: 18px 0 6px; font-size:12px; color:var(--muted); text-align:center; }
+  .sheet-label:first-child { margin-top:0; }
+  .sheet { position:relative; background:#fff; margin:0 auto; overflow:hidden; box-shadow:0 1px 6px rgba(0,0,0,.2); }
+  @media screen { .sheet { zoom:var(--z, .6); } }
+  .cell { position:absolute; }
+  .cut { position:absolute; inset:0; border:0.2mm dashed #b3b9c4; pointer-events:none; }
+  .img-wrap { position:absolute; overflow:hidden; }
+  .img-wrap img { position:absolute; display:block; max-width:none; }
+  footer { max-width:1280px; margin:0 auto; padding: 0 max(16px, env(safe-area-inset-right, 0px)) 32px max(16px, env(safe-area-inset-left, 0px)); font-size:12px; color:var(--muted); }
+  @media (prefers-reduced-motion: reduce) { .bar > div { transition:none; } }
+  @media print {
+    body { background:#fff; }
+    header.top, .panel, .sheet-label, footer, .preview .empty { display:none !important; }
+    .app { display:block; padding:0; margin:0; max-width:none; }
+    .sheets-scroll { overflow:visible; }
+    .sheet { box-shadow:none; margin:0; break-after:page; page-break-after:always; }
+    .sheet:last-child { break-after:auto; page-break-after:auto; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>A7 Flash Card <span>Maker</span></h1>
+  <p>Turn flash card PDFs into double-sided cards. The odd pages become the fronts and the even pages become the backs, laid out so the two sides line up when you print double-sided. Download a ready-to-print PDF, or print straight away.</p>
+</header>
+
+<main class="app">
+  <aside class="panel">
+    <section class="step">
+      <h2><b>1</b> Add your PDFs</h2>
+      <button type="button" class="drop" id="drop">
+        <strong>Choose PDF files</strong>
+        <small>or drag them here. Select many at once with Ctrl+A. Files are sorted by number (1, 2 … 20), and adding more puts them after the cards you already have.</small>
+      </button>
+      <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+      <div class="bar"><div id="bar"></div></div>
+      <div class="status" id="status">No files loaded yet.</div>
+      <div class="files" id="files"></div>
+    </section>
+
+    <section class="step">
+      <h2><b>2</b> Paper and card size</h2>
+      <div class="fields">
+        <label class="f">Paper
+          <select id="paper">
+            <option value="a4" selected>A4 (210 × 297 mm)</option>
+            <option value="a3">A3 (297 × 420 mm)</option>
+            <option value="a5">A5 (148 × 210 mm)</option>
+            <option value="a6">A6 (105 × 148 mm)</option>
+            <option value="letter">US Letter (8.5 × 11 in)</option>
+            <option value="legal">US Legal (8.5 × 14 in)</option>
+            <option value="custom">Custom size…</option>
+          </select>
+        </label>
+        <label class="f">Paper direction
+          <select id="orient">
+            <option value="auto" selected>Auto (fits most cards)</option>
+            <option value="portrait">Portrait (tall)</option>
+            <option value="landscape">Landscape (wide)</option>
+          </select>
+        </label>
+      </div>
+      <div class="fields" id="paperCustom" hidden>
+        <label class="f">Paper width (mm)<input type="number" id="pw" value="210" min="30" max="1000" step="1"></label>
+        <label class="f">Paper height (mm)<input type="number" id="ph" value="297" min="30" max="1000" step="1"></label>
+      </div>
+      <div class="fields">
+        <label class="f wide">Card size
+          <select id="card">
+            <option value="a7" selected>A7 (105 × 74 mm)</option>
+            <option value="a6">A6 (148 × 105 mm)</option>
+            <option value="a8">A8 (74 × 52 mm)</option>
+            <option value="biz">Name card (90 × 54 mm)</option>
+            <option value="idx">Index card 5 × 3 in (127 × 76 mm)</option>
+            <option value="custom">Custom size…</option>
+          </select>
+        </label>
+      </div>
+      <div class="fields" id="cardCustom" hidden>
+        <label class="f">Card width (mm)<input type="number" id="cw" value="105" min="20" max="500" step="1"></label>
+        <label class="f">Card height (mm)<input type="number" id="ch" value="74" min="20" max="500" step="1"></label>
+      </div>
+      <div class="fields">
+        <label class="f">Paper edge margin (mm)
+          <input type="number" id="edge" value="0" min="0" max="30" step="0.5">
+          <span class="h">Blank border around the sheet</span>
+        </label>
+        <label class="f">Gap between cards (mm)
+          <input type="number" id="gap" value="0" min="0" max="20" step="0.5">
+          <span class="h">0 = one cut between cards</span>
+        </label>
+      </div>
+      <div class="fit" id="fit">A4 portrait · 2 × 4 = 8 cards per sheet</div>
+    </section>
+
+    <section class="step">
+      <h2><b>3</b> Card options</h2>
+      <div class="fields">
+        <label class="f">Double-sided flip
+          <select id="flip">
+            <option value="long">Long edge</option>
+            <option value="short">Short edge</option>
+          </select>
+        </label>
+        <label class="f">Page order
+          <select id="order">
+            <option value="inter">Front, back, front…</option>
+            <option value="group">All fronts, then backs</option>
+            <option value="groupRev">Fronts, then backs reversed</option>
+          </select>
+        </label>
+        <label class="f wide">Picture
+          <select id="crop">
+            <option value="full">Whole page</option>
+            <option value="frame">Zoom into the middle (trims 5% sides, 9% top and bottom)</option>
+          </select>
+          <span class="h">Zooming hides small headers, footers or scanner logos near the edges.</span>
+        </label>
+        <label class="f">Margin inside card (mm)
+          <input type="number" id="pad" value="3" min="0" max="15" step="0.5">
+        </label>
+        <label class="f">Sharpness
+          <select id="res">
+            <option value="900">Standard</option>
+            <option value="1300" selected>High</option>
+            <option value="1800">Very high</option>
+          </select>
+        </label>
+        <label class="f">Back nudge ↔ (mm)
+          <input type="number" id="dx" value="0" step="0.5">
+        </label>
+        <label class="f">Back nudge ↕ (mm)
+          <input type="number" id="dy" value="0" step="0.5">
+        </label>
+      </div>
+      <div class="checks">
+        <label class="c"><input type="checkbox" id="cutFront" checked> Dashed cut lines on fronts</label>
+        <label class="c"><input type="checkbox" id="cutBack"> Cut lines on backs too</label>
+        <label class="c"><input type="checkbox" id="swap"> Swap front and back</label>
+      </div>
+    </section>
+
+    <section class="step">
+      <h2><b>4</b> Get your cards</h2>
+      <div class="btns">
+        <button type="button" class="btn" id="download" disabled>Download PDF</button>
+        <button type="button" class="btn sec" id="print" disabled>Print</button>
+        <button type="button" class="btn sec" id="clear" disabled>Clear cards</button>
+      </div>
+      <span class="status">Download PDF saves a file you can print later, email, or take to a print shop. Print opens your browser's print window.</span>
+      <details>
+        <summary>Print settings that give a perfect fit</summary>
+        <ol>
+          <li>Paper size the same as above, <b>Scale: 100% / Actual size</b>. Don't use "Fit to page". In the browser print window also set <b>Margins: None</b>.</li>
+          <li>Two-sided <b>on</b>, with the same flip edge you chose above.</li>
+          <li>Print pages <b>1-2</b> as a test. Hold the sheet up to a light. If the back is shifted, enter the shift in the nudge boxes and test again.</li>
+          <li>No two-sided printer? Pick "All fronts, then backs". Print the fronts, put the stack back in the tray, then print the backs.</li>
+          <li>If your printer cuts off the outer cards, set a paper edge margin of 4–5 mm (you may fit fewer cards).</li>
+          <li>Thick paper (160–250 gsm) gives sturdy cards. Cut on the dashed lines.</li>
+        </ol>
+      </details>
+    </section>
+  </aside>
+
+  <section class="preview" aria-label="Sheet preview">
+    <div class="empty" id="empty">
+      <div class="demo" aria-hidden="true"><div>巨大</div><div>jù dà</div></div>
+      Your print sheets will appear here.<br>Each PDF page pair (1 &amp; 2, 3 &amp; 4 …) becomes one card, front and back.
+    </div>
+    <div class="sheets-scroll"><div id="sheets"></div></div>
+  </section>
+</main>
+
+<footer>Your PDFs never leave your computer. Everything is processed in your browser. Best in Chrome or Edge.</footer>
+
+<script>
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const PAPERS = {
+  a4: { w:210, h:297, name:'A4' }, a3: { w:297, h:420, name:'A3' }, a5: { w:148, h:210, name:'A5' },
+  a6: { w:105, h:148, name:'A6' }, letter: { w:215.9, h:279.4, name:'Letter' }, legal: { w:215.9, h:355.6, name:'Legal' },
+};
+const CARDS = {
+  a7: { w:105, h:74, name:'A7' }, a6: { w:148, h:105, name:'A6' }, a8: { w:74, h:52, name:'A8' },
+  biz: { w:90, h:54, name:'name card' }, idx: { w:127, h:76, name:'index card' },
+};
+const CROPS = {
+  full:  { x:0,    y:0,     w:1,    h:1 },
+  frame: { x:0.05, y:0.092, w:0.90, h:0.822 },
+};
+
+const $ = id => document.getElementById(id);
+let cards = [];
+let loadedNames = [];
+let warnings = [];
+let busy = false;
+let currentLayout = null;
+
+const num = (id, d) => { const v = parseFloat($(id).value); return isFinite(v) ? v : d; };
+
+function opts() {
+  return {
+    flip: $('flip').value, order: $('order').value, crop: $('crop').value,
+    pad: Math.max(0, num('pad', 3)), dx: num('dx', 0), dy: num('dy', 0),
+    cutFront: $('cutFront').checked, cutBack: $('cutBack').checked, swap: $('swap').checked,
+  };
+}
+
+// Work out the sheet size, card size and how many cards fit.
+function geometry() {
+  const pk = $('paper').value, ck = $('card').value;
+  $('paperCustom').hidden = pk !== 'custom';
+  $('cardCustom').hidden = ck !== 'custom';
+  const base = pk === 'custom' ? { w: Math.max(30, num('pw', 210)), h: Math.max(30, num('ph', 297)), name: 'Custom' } : PAPERS[pk];
+  const card = ck === 'custom' ? { w: Math.max(20, num('cw', 105)), h: Math.max(20, num('ch', 74)), name: 'custom' } : CARDS[ck];
+  const edge = Math.max(0, num('edge', 0)), gap = Math.max(0, num('gap', 0));
+  const fitIn = (W, H) => {
+    const cols = Math.max(0, Math.floor((W - 2 * edge + gap + 1e-6) / (card.w + gap)));
+    const rows = Math.max(0, Math.floor((H - 2 * edge + gap + 1e-6) / (card.h + gap)));
+    return { cols, rows, n: cols * rows };
+  };
+  const pw = Math.min(base.w, base.h), ph = Math.max(base.w, base.h);
+  const P = fitIn(pw, ph), L = fitIn(ph, pw);
+  let o = $('orient').value;
+  if (o === 'auto') o = L.n > P.n ? 'landscape' : 'portrait';
+  const portrait = o === 'portrait';
+  const g = portrait ? P : L;
+  return { w: portrait ? pw : ph, h: portrait ? ph : pw, name: base.name, portrait, card, gap, edge, cols: g.cols, rows: g.rows };
+}
+
+function setStatus(msg) { $('status').textContent = msg; }
+
+async function renderPage(pdf, n, targetW) {
+  const page = await pdf.getPage(n);
+  const vp1 = page.getViewport({ scale: 1 });
+  const vp = page.getViewport({ scale: targetW / vp1.width });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92));
+  page.cleanup();
+  const w = canvas.width, h = canvas.height;
+  canvas.width = canvas.height = 0;
+  return { url: URL.createObjectURL(blob), blob, w, h };
+}
+
+async function loadFiles(fileList) {
+  if (busy) return;
+  if (!window.pdfjsLib) { setStatus('The PDF reader did not load. Check your internet connection and reload the page.'); return; }
+  const files = [...fileList].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf')
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  if (!files.length) { setStatus('No PDF files found in what you picked. Choose files that end in .pdf.'); return; }
+  setBusy(true);
+  const targetW = +$('res').value;
+  try {
+    const docs = []; let total = 0;
+    for (const f of files) {
+      try {
+        const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
+        docs.push({ f, pdf }); total += pdf.numPages;
+      } catch (e) { warnings.push(f.name + ' could not be opened. Is it a real PDF?'); }
+    }
+    let done = 0;
+    for (const { f, pdf } of docs) {
+      const n = pdf.numPages;
+      if (n % 2) warnings.push(f.name + ' has ' + n + ' pages (an odd number), so its last card has a blank back.');
+      for (let p = 1; p <= n; p += 2) {
+        const front = await renderPage(pdf, p, targetW); done++;
+        const back = p + 1 <= n ? await renderPage(pdf, p + 1, targetW) : null; if (back) done++;
+        cards.push({ front, back });
+        $('bar').style.width = (100 * done / total).toFixed(1) + '%';
+        setStatus('Reading pages… ' + done + ' of ' + total);
+      }
+      loadedNames.push(f.name + ': ' + Math.ceil(n / 2) + ' cards');
+      pdf.destroy();
+    }
+  } catch (e) {
+    console.error(e);
+    warnings.push('Something went wrong while reading: ' + (e && e.message ? e.message : e));
+  }
+  setBusy(false);
+  renderFileList();
+  build();
+}
+
+function setBusy(b) {
+  busy = b;
+  const ready = !b && cards.length > 0 && currentLayout && currentLayout.ok;
+  $('download').disabled = !ready || !window.jspdf;
+  $('print').disabled = !ready;
+  $('clear').disabled = b || !cards.length;
+}
+
+function renderFileList() {
+  const box = $('files'); box.textContent = '';
+  loadedNames.forEach(s => { const d = document.createElement('div'); d.textContent = '• ' + s; box.appendChild(d); });
+  warnings.forEach(s => { const d = document.createElement('div'); d.className = 'warn'; d.textContent = '⚠ ' + s; box.appendChild(d); });
+}
+
+// Where the picture sits inside a card (mm, relative to the card), plus the crop.
+function imageBox(img, card, o) {
+  const cr = CROPS[o.crop];
+  const iw = Math.max(1, card.w - 2 * o.pad), ih = Math.max(1, card.h - 2 * o.pad);
+  const aspect = (img.w * cr.w) / (img.h * cr.h);
+  let w, h;
+  if (iw / ih > aspect) { h = ih; w = ih * aspect; } else { w = iw; h = iw / aspect; }
+  return { x: o.pad + (iw - w) / 2, y: o.pad + (ih - h) / 2, w, h, cr };
+}
+
+// Build an abstract list of pages: each page has items {x, y, img, cut}.
+function layout() {
+  const G = geometry(), o = opts();
+  if (!G.cols || !G.rows) return { ok: false, G, o, pages: [] };
+  const per = G.cols * G.rows;
+  const nSheets = Math.ceil(cards.length / per);
+  const gridW = G.cols * G.card.w + (G.cols - 1) * G.gap, gridH = G.rows * G.card.h + (G.rows - 1) * G.gap;
+  const offX = (G.w - gridW) / 2, offY = (G.h - gridH) / 2;
+  // Long-edge flip on portrait paper (or short-edge on landscape) mirrors left/right; otherwise top/bottom.
+  const mirrorX = (o.flip === 'long') === G.portrait;
+  const fronts = [], backs = [];
+  for (let s = 0; s < nSheets; s++) {
+    const f = [], b = [];
+    for (let k = 0; k < per; k++) {
+      const card = cards[s * per + k];
+      if (!card) continue;
+      const c = k % G.cols, r = Math.floor(k / G.cols);
+      const fImg = o.swap ? card.back : card.front, bImg = o.swap ? card.front : card.back;
+      f.push({ x: offX + c * (G.card.w + G.gap), y: offY + r * (G.card.h + G.gap), img: fImg, cut: o.cutFront });
+      const bc = mirrorX ? G.cols - 1 - c : c, br = mirrorX ? r : G.rows - 1 - r;
+      b.push({ x: offX + bc * (G.card.w + G.gap) + o.dx, y: offY + br * (G.card.h + G.gap) + o.dy, img: bImg, cut: o.cutBack });
+    }
+    const first = s * per + 1, last = Math.min((s + 1) * per, cards.length);
+    fronts.push({ items: f, label: 'Sheet ' + (s + 1) + ' front · cards ' + first + '–' + last });
+    backs.push({ items: b, label: 'Sheet ' + (s + 1) + ' back · cards ' + first + '–' + last });
+  }
+  let pages;
+  if (o.order === 'inter') { pages = []; fronts.forEach((p, i) => pages.push(p, backs[i])); }
+  else if (o.order === 'group') pages = [...fronts, ...backs];
+  else pages = [...fronts, ...backs.slice().reverse()];
+  return { ok: true, G, o, pages, nSheets, per };
+}
+
+function makeCell(it, G, o) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  Object.assign(cell.style, { left: it.x + 'mm', top: it.y + 'mm', width: G.card.w + 'mm', height: G.card.h + 'mm' });
+  if (it.img) {
+    const b = imageBox(it.img, G.card, o);
+    const wrap = document.createElement('div');
+    wrap.className = 'img-wrap';
+    Object.assign(wrap.style, { left: b.x + 'mm', top: b.y + 'mm', width: b.w + 'mm', height: b.h + 'mm' });
+    const im = document.createElement('img');
+    const fw = b.w / b.cr.w, fh = b.h / b.cr.h;
+    im.src = it.img.url; im.alt = '';
+    Object.assign(im.style, { width: fw + 'mm', height: fh + 'mm', left: (-b.cr.x * fw) + 'mm', top: (-b.cr.y * fh) + 'mm' });
+    wrap.appendChild(im); cell.appendChild(wrap);
+  }
+  if (it.cut) { const c = document.createElement('div'); c.className = 'cut'; cell.appendChild(c); }
+  return cell;
+}
+
+function build() {
+  const L = layout(); currentLayout = L;
+  const G = L.G;
+  const fit = $('fit');
+  if (!L.ok) {
+    fit.className = 'fit bad';
+    fit.textContent = 'A ' + G.card.w + ' × ' + G.card.h + ' mm card does not fit on ' + G.name + ' paper with these margins. Choose a bigger paper or smaller card.';
+  } else {
+    fit.className = 'fit';
+    fit.textContent = G.name + ' ' + (G.portrait ? 'portrait' : 'landscape') + ' · ' + G.card.w + ' × ' + G.card.h + ' mm cards · ' + G.cols + ' × ' + G.rows + ' = ' + (G.cols * G.rows) + ' per sheet';
+  }
+  $('page-style').textContent = '@page { size: ' + G.w + 'mm ' + G.h + 'mm; margin: 0; }';
+  // Keep the preview about 360px wide on screen whatever the paper size.
+  const zoom = Math.min(1, (window.innerWidth < 860 ? 300 : 380) / (G.w * 3.7795));
+  const root = $('sheets'); root.innerHTML = ''; root.style.setProperty('--z', zoom.toFixed(3));
+  $('empty').hidden = cards.length > 0;
+  if (!cards.length) { if (!busy) setStatus('No files loaded yet.'); setBusy(busy); return; }
+  if (L.ok) {
+    L.pages.forEach((p, i) => {
+      const lab = document.createElement('div');
+      lab.className = 'sheet-label'; lab.textContent = 'Page ' + (i + 1) + ' · ' + p.label;
+      const s = document.createElement('div');
+      s.className = 'sheet'; s.style.width = G.w + 'mm'; s.style.height = G.h + 'mm';
+      p.items.forEach(it => s.appendChild(makeCell(it, G, L.o)));
+      root.appendChild(lab); root.appendChild(s);
+    });
+    if (!busy) setStatus(cards.length + ' cards → ' + L.nSheets + ' sheet' + (L.nSheets > 1 ? 's' : '') + ' of ' + G.name + ' → ' + L.pages.length + ' pages');
+  }
+  setBusy(busy);
+}
+
+// ---------- PDF download ----------
+const loadImg = url => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+
+async function imageBytes(img, cr, cache) {
+  const key = img.url + '|' + cr.x + cr.y + cr.w + cr.h;
+  if (cache.has(key)) return cache.get(key);
+  let out;
+  if (cr.w === 1 && cr.h === 1) {
+    out = new Uint8Array(await img.blob.arrayBuffer());
+  } else {
+    const el = await loadImg(img.url);
+    const sx = cr.x * img.w, sy = cr.y * img.h, sw = cr.w * img.w, sh = cr.h * img.h;
+    const c = document.createElement('canvas');
+    c.width = Math.round(sw); c.height = Math.round(sh);
+    c.getContext('2d').drawImage(el, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
+    out = new Uint8Array(await blob.arrayBuffer());
+    c.width = c.height = 0;
+  }
+  cache.set(key, out);
+  return out;
+}
+
+async function downloadPdf() {
+  const L = layout();
+  if (!L.ok || !cards.length || busy) return;
+  if (!window.jspdf) { setStatus('The PDF maker did not load. Check your internet connection and reload the page.'); return; }
+  setBusy(true);
+  const { G, o } = L;
+  try {
+    const { jsPDF } = window.jspdf;
+    const orient = G.w > G.h ? 'landscape' : 'portrait';
+    const doc = new jsPDF({ unit: 'mm', format: [G.w, G.h], orientation: orient, compress: true });
+    const cache = new Map();
+    for (let i = 0; i < L.pages.length; i++) {
+      if (i > 0) doc.addPage([G.w, G.h], orient);
+      for (const it of L.pages[i].items) {
+        if (it.img) {
+          const b = imageBox(it.img, G.card, o);
+          const bytes = await imageBytes(it.img, b.cr, cache);
+          doc.addImage(bytes, 'JPEG', it.x + b.x, it.y + b.y, b.w, b.h, undefined, 'NONE');
+        }
+        if (it.cut) {
+          doc.setDrawColor(179, 185, 196); doc.setLineWidth(0.2); doc.setLineDashPattern([1.2, 1], 0);
+          doc.rect(it.x, it.y, G.card.w, G.card.h, 'S');
+          doc.setLineDashPattern([], 0);
+        }
+      }
+      $('bar').style.width = (100 * (i + 1) / L.pages.length).toFixed(1) + '%';
+      setStatus('Making PDF… page ' + (i + 1) + ' of ' + L.pages.length);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const name = ('flash-cards-' + G.card.name.replace(/\s+/g, '-') + '-on-' + G.name + '-' + cards.length + '-cards.pdf').toLowerCase();
+    doc.save(name);
+    setStatus('Saved ' + name + ' (' + L.pages.length + ' pages). Check your Downloads folder.');
+  } catch (e) {
+    console.error(e);
+    setStatus('Could not make the PDF: ' + (e && e.message ? e.message : e) + '. Try a lower sharpness, or fewer files at once.');
+  }
+  setBusy(false);
+}
+
+// ---------- wiring ----------
+const drop = $('drop'), fileIn = $('file');
+drop.addEventListener('click', () => fileIn.click());
+fileIn.addEventListener('change', () => { loadFiles(fileIn.files); fileIn.value = ''; });
+['dragenter', 'dragover'].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+document.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); loadFiles(e.dataTransfer.files); });
+['paper','orient','pw','ph','card','cw','ch','edge','gap','flip','order','crop','pad','dx','dy','cutFront','cutBack','swap']
+  .forEach(id => $(id).addEventListener('input', build));
+$('download').addEventListener('click', downloadPdf);
+$('print').addEventListener('click', () => window.print());
+$('clear').addEventListener('click', () => {
+  cards.forEach(c => [c.front, c.back].forEach(i => i && URL.revokeObjectURL(i.url)));
+  cards = []; loadedNames = []; warnings = [];
+  renderFileList(); $('bar').style.width = '0'; build();
+});
+window.addEventListener('beforeunload', e => { if (cards.length) { e.preventDefault(); e.returnValue = ''; } });
+if (!window.pdfjsLib) setStatus('The PDF reader did not load. Check your internet connection and reload the page.');
+build();
+window.loadFiles = loadFiles; // used by automated tests
+window.downloadPdf = downloadPdf;
+</script>
+</body>
+</html>
